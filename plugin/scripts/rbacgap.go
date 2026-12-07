@@ -2482,6 +2482,60 @@ type yamlLine struct {
 
 // roleYAML parses documents separated by --- and reads kind,
 // metadata.namespace and rules from each.
+func splitYAMLListItems(doc []yamlLine, display string) ([][]yamlLine, error) {
+	itemsAt := -1
+	for i, l := range doc {
+		if l.indent == 0 && strings.HasPrefix(l.text, "items:") {
+			itemsAt = i
+			break
+		}
+	}
+	if itemsAt < 0 {
+		return nil, fmt.Errorf("%s: List has no items", display)
+	}
+	_, v, _ := strings.Cut(doc[itemsAt].text, ":")
+	v = strings.TrimSpace(v)
+	if v == "[]" {
+		return nil, nil
+	}
+	if v != "" {
+		return nil, fmt.Errorf("%s:%d: items must be a block list", display, doc[itemsAt].n)
+	}
+	var items [][]yamlLine
+	var cur []yamlLine
+	itemIndent := -1
+	for _, l := range doc[itemsAt+1:] {
+		if l.indent == 0 && !strings.HasPrefix(l.text, "- ") {
+			break
+		}
+		if itemIndent < 0 {
+			if !strings.HasPrefix(l.text, "- ") {
+				return nil, fmt.Errorf("%s:%d: expected list item under items:", display, l.n)
+			}
+			itemIndent = l.indent
+		}
+		if l.indent == itemIndent && strings.HasPrefix(l.text, "- ") {
+			if len(cur) > 0 {
+				items = append(items, cur)
+				cur = nil
+			}
+			rest := strings.TrimSpace(strings.TrimPrefix(l.text, "- "))
+			if rest != "" {
+				cur = append(cur, yamlLine{n: l.n, indent: 0, text: rest})
+			}
+			continue
+		}
+		if l.indent <= itemIndent {
+			return nil, fmt.Errorf("%s:%d: unexpected indentation inside List item", display, l.n)
+		}
+		cur = append(cur, yamlLine{n: l.n, indent: l.indent - itemIndent - 2, text: l.text})
+	}
+	if len(cur) > 0 {
+		items = append(items, cur)
+	}
+	return items, nil
+}
+
 func roleYAML(text, display string) ([]Grant, int, error) {
 	var docs [][]yamlLine
 	var cur []yamlLine
@@ -2504,7 +2558,8 @@ func roleYAML(text, display string) ([]Grant, int, error) {
 	docs = append(docs, cur)
 	var grants []Grant
 	roles := 0
-	for _, doc := range docs {
+	for idx := 0; idx < len(docs); idx++ {
+		doc := docs[idx]
 		if len(doc) == 0 {
 			continue
 		}
@@ -2533,7 +2588,12 @@ func roleYAML(text, display string) ([]Grant, int, error) {
 			}
 		}
 		if kind == "List" || strings.HasSuffix(kind, "List") {
-			return nil, 0, fmt.Errorf("%s: kind %s isn't supported in YAML; use one document per role, or JSON", display, kind)
+			itemDocs, err := splitYAMLListItems(doc, display)
+			if err != nil {
+				return nil, 0, err
+			}
+			docs = append(docs, itemDocs...)
+			continue
 		}
 		if kind != "Role" && kind != "ClusterRole" {
 			continue

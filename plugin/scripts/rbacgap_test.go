@@ -388,7 +388,7 @@ func TestReadRoleFileRejects(t *testing.T) {
 		"unknown key":      "kind: ClusterRole\nrules:\n- apiGroups: [\"\"]\n  colour: [red]\n  verbs: [get]\n",
 		"scalar verbs":     "kind: ClusterRole\nrules:\n- apiGroups: [\"\"]\n  resources: [pods]\n  verbs: get\n",
 		"tabs":             "kind: ClusterRole\nrules:\n-\tapiGroups: [\"\"]\n",
-		"yaml list":        "apiVersion: v1\nkind: List\nitems:\n- kind: ClusterRole\n",
+		"yaml list no items": "apiVersion: v1\nkind: List\n",
 		"bad json":         "{\"kind\": \"ClusterRole\", \"rules\": [\n",
 		"unclosed flow":    "kind: ClusterRole\nrules:\n- apiGroups: [\"\"\n  verbs: [get]\n",
 		"rules not list":   "kind: ClusterRole\nrules:\n  apiGroups: [\"\"]\n",
@@ -401,6 +401,35 @@ func TestReadRoleFileRejects(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s: got %d grants and no error", name, len(gs))
 		}
+	}
+}
+
+func TestReadRoleFileYAML_List(t *testing.T) {
+	content := `apiVersion: v1
+kind: List
+items:
+- kind: ClusterRole
+  rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+- kind: Role
+  metadata:
+    namespace: prod
+  rules:
+  - apiGroups: ["apps"]
+    resources: [deployments]
+    verbs: [watch]
+`
+	gs, err := readRoleFile(writeFile(t, "list.yaml", content), "list.yaml")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(gs) != 2 {
+		t.Fatalf("expected 2 grants, got %d", len(gs))
+	}
+	if gs[1].Namespace != "prod" {
+		t.Errorf("expected namespace prod, got %q", gs[1].Namespace)
 	}
 }
 
